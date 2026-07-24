@@ -325,6 +325,123 @@
     height: auto;
 }
 
+/* Clickable gene-frequency bars: pop up the list of graph IDs sharing a gene. */
+.ga-gene-bar {
+    cursor: pointer;
+    transition: opacity 0.12s ease-in-out;
+}
+
+.ga-gene-bar:hover {
+    opacity: 0.8;
+}
+
+/* Inline popover listing the graphs that share a clicked gene bar. Positioned
+   with fixed coordinates (JS) to the right/left of the bar; no backdrop. */
+#ga-gene-graphs-popover {
+    position: fixed;
+    z-index: 1090;
+    width: 260px;
+    max-width: calc(100vw - 16px);
+    background: var(--bs-body-bg, #fff);
+    color: var(--bs-body-color, #333);
+    border: 1px solid var(--bs-border-color, #dee2e6);
+    border-radius: 8px;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+    padding: 8px;
+}
+
+#ga-gene-graphs-popover .ga-gg-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 2px 6px;
+    border-bottom: 1px solid var(--bs-border-color, #dee2e6);
+    margin-bottom: 6px;
+}
+
+#ga-gene-graphs-popover .ga-gg-title {
+    font-size: 13px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#ga-gene-graphs-popover .ga-gg-close {
+    border: none;
+    background: transparent;
+    font-size: 20px;
+    line-height: 1;
+    color: var(--bs-secondary-color, #6c757d);
+    cursor: pointer;
+    padding: 0 4px;
+}
+
+#ga-gene-graphs-popover .ga-gg-close:hover {
+    color: var(--bs-body-color, #333);
+}
+
+#ga-gene-graphs-popover .ga-gg-footer {
+    display: flex;
+    justify-content: flex-end;
+    padding-top: 6px;
+    margin-top: 6px;
+    border-top: 1px solid var(--bs-border-color, #dee2e6);
+}
+
+#ga-gene-graphs-popover .ga-gg-copy {
+    border: 1px solid var(--bs-border-color, #dee2e6);
+    background: var(--bs-body-bg, #fff);
+    color: var(--bs-body-color, #333);
+    border-radius: 6px;
+    font-size: 12px;
+    padding: 3px 10px;
+    cursor: pointer;
+}
+
+#ga-gene-graphs-popover .ga-gg-copy:hover:not(:disabled) {
+    background: var(--bs-primary-bg-subtle, #e7f1ff);
+    border-color: var(--bs-primary, #0d6efd);
+}
+
+#ga-gene-graphs-popover .ga-gg-copy:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+/* Graph-ID list inside the popover. */
+.ga-gene-graphs-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 45vh;
+    overflow-y: auto;
+    margin: 0;
+}
+
+.ga-gene-graph-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 6px 10px;
+    border: 1px solid var(--bs-border-color, #dee2e6);
+    border-radius: 6px;
+    background: var(--bs-body-bg, #fff);
+    color: var(--bs-body-color, #333);
+    font-family: var(--bs-font-monospace, monospace);
+    font-size: 13px;
+    cursor: pointer;
+    transition: background-color 0.12s ease-in-out, border-color 0.12s ease-in-out;
+}
+
+.ga-gene-graph-item:hover,
+.ga-gene-graph-item:focus {
+    background: var(--bs-primary-bg-subtle, #e7f1ff);
+    border-color: var(--bs-primary, #0d6efd);
+    outline: none;
+}
+
 /* Chart bodies: the card body has a definite height (fixed-height card minus
    header), so the SVG fills it exactly and its viewBox — measured from the same
    box — maps 1:1. The full figure (incl. bottom x-axis) always fits inside. */

@@ -2353,11 +2353,18 @@ function renderGeneFrequency(container, gene) {
     container.innerHTML = "";
 
     const data = Array.from(gene.geneFrequency.entries())
-        .map(([name, count]) => ({
-            name,
-            count,
-            graphs: gene.geneGraphs.get(name)?.size || 0,
-        }))
+        .map(([name, count]) => {
+            const graphSet = gene.geneGraphs.get(name);
+            return {
+                name,
+                count,
+                graphs: graphSet?.size || 0,
+                // Sorted list of graph indices sharing this gene (for click-through).
+                graphIndices: graphSet
+                    ? Array.from(graphSet).sort((a, b) => a - b)
+                    : [],
+            };
+        })
         .sort((a, b) => b.count - a.count || b.graphs - a.graphs)
         .slice(0, GENE_TOP_N);
 
@@ -2407,7 +2414,17 @@ function renderGeneFrequency(container, gene) {
         .style("font-size", "13px")
         .call((sel) => sel.selectAll("text").style("font-weight", "500"));
 
-    g.selectAll(".ga-gene-bar")
+    const onBarClick = (event, d) => {
+        event.stopPropagation();
+        // Anchor the popover to the right edge of the gene's bar rect, even when
+        // the click originated on the value label rather than the bar itself.
+        const barNode = bars.nodes().find((n) => n.__data__ === d);
+        const anchorRect = (barNode || event.currentTarget).getBoundingClientRect();
+        showGeneGraphsPopup(d, gene.graphCount, anchorRect);
+    };
+
+    const bars = g
+        .selectAll(".ga-gene-bar")
         .data(data)
         .join("rect")
         .attr("class", "ga-bar ga-gene-bar")
@@ -2416,11 +2433,19 @@ function renderGeneFrequency(container, gene) {
         .attr("width", (d) => Math.max(1, x(d.count)))
         .attr("height", y.bandwidth())
         .attr("fill", (d) => color(d.graphs))
-        .append("title")
-        .text(
-            (d) =>
-                `${d.name}: ${d.count} node(s), in ${d.graphs}/${gene.graphCount} graph(s)`
-        );
+        .style("cursor", "pointer")
+        .on("mouseover", function () {
+            d3.select(this).attr("opacity", 0.8);
+        })
+        .on("mouseout", function () {
+            d3.select(this).attr("opacity", 1);
+        })
+        .on("click", onBarClick);
+
+    bars.append("title").text(
+        (d) =>
+            `${d.name}: ${d.count} node(s), in ${d.graphs}/${gene.graphCount} graph(s) — click to list graph IDs`
+    );
 
     // Count + shared-graph label at the end of each bar.
     g.selectAll(".ga-gene-label")
@@ -2433,7 +2458,146 @@ function renderGeneFrequency(container, gene) {
         .style("font-size", "12px")
         .style("font-weight", "600")
         .style("fill", "var(--bs-body-color, #333)")
+        .style("cursor", "pointer")
+        .on("click", onBarClick)
         .text((d) => `${d.count} · ${d.graphs}g`);
+}
+
+// Shared teardown handle for the currently-open gene-graphs popover.
+let _geneGraphsPopoverCleanup = null;
+
+/** Close and remove the inline gene-graphs popover if one is open. */
+function closeGeneGraphsPopover() {
+    if (_geneGraphsPopoverCleanup) {
+        _geneGraphsPopoverCleanup();
+        _geneGraphsPopoverCleanup = null;
+    }
+}
+
+/**
+ * Show an inline popover, anchored to the right of the clicked bar, listing the
+ * graph IDs that share a given gene. Each listed ID is clickable and navigates
+ * to that graph in the Graph View. Flips to the left of the bar when there is
+ * no room on the right, and closes on Esc / outside-click / scroll.
+ * @param {{name:string,count:number,graphs:number,graphIndices:number[]}} d
+ * @param {number} graphCount - Total number of graphs (for the "N/total" label)
+ * @param {DOMRect} anchorRect - Bounding rect of the clicked bar (viewport coords)
+ */
+function showGeneGraphsPopup(d, graphCount, anchorRect) {
+    const indices = Array.isArray(d.graphIndices) ? d.graphIndices : [];
+    const idFor = (idx) =>
+        (STATE.graph_ids && STATE.graph_ids[idx]) || `Graph ${idx + 1}`;
+
+    // Only one popover at a time.
+    closeGeneGraphsPopover();
+
+    const pop = document.createElement("div");
+    pop.id = "ga-gene-graphs-popover";
+    pop.setAttribute("role", "dialog");
+    pop.innerHTML = `
+        <div class="ga-gg-header">
+            <span class="ga-gg-title"></span>
+            <button type="button" class="ga-gg-close" aria-label="Close">&times;</button>
+        </div>
+        <ul class="ga-gene-graphs-list list-unstyled"></ul>
+        <div class="ga-gg-footer">
+            <button type="button" class="ga-gg-copy">Copy IDs</button>
+        </div>`;
+    document.body.appendChild(pop);
+
+    pop.querySelector(".ga-gg-title").textContent =
+        `${d.name} — ${indices.length}/${graphCount} graph(s)`;
+
+    const listEl = pop.querySelector(".ga-gene-graphs-list");
+    indices.forEach((idx) => {
+        const li = document.createElement("li");
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ga-gene-graph-item";
+        btn.textContent = idFor(idx);
+        btn.title = `Open ${idFor(idx)} in Graph View`;
+        btn.addEventListener("click", () => {
+            closeGeneGraphsPopover();
+            navigateToGraph(idx);
+        });
+        li.appendChild(btn);
+        listEl.appendChild(li);
+    });
+    if (!indices.length) {
+        listEl.innerHTML =
+            '<li class="text-muted small">No graphs found for this gene.</li>';
+    }
+
+    // Copy-IDs button.
+    const copyBtn = pop.querySelector(".ga-gg-copy");
+    copyBtn.disabled = !indices.length;
+    copyBtn.addEventListener("click", () => {
+        const text = indices.map(idFor).join("\n");
+        navigator.clipboard?.writeText(text).then(
+            () => window.showAlert?.("Graph IDs copied.", "success", 1500),
+            () => window.showAlert?.("Failed to copy IDs.", "error")
+        );
+    });
+
+    pop.querySelector(".ga-gg-close").addEventListener(
+        "click",
+        closeGeneGraphsPopover
+    );
+
+    // --- Position (fixed, viewport coords) with right/left flip + clamping ---
+    const gap = 8;
+    const vw = document.documentElement.clientWidth;
+    const vh = document.documentElement.clientHeight;
+    const rect = pop.getBoundingClientRect(); // measured after content insertion
+    const popW = rect.width;
+    const popH = rect.height;
+
+    let left = anchorRect.right + gap;
+    // Flip to the left of the bar if it would overflow the right viewport edge.
+    if (left + popW > vw - gap) {
+        left = anchorRect.left - gap - popW;
+    }
+    // Final clamp so it never leaves the viewport horizontally.
+    left = Math.max(gap, Math.min(left, vw - popW - gap));
+
+    let top = anchorRect.top;
+    top = Math.max(gap, Math.min(top, vh - popH - gap));
+
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+
+    // --- Dismissal wiring ---
+    const onKey = (e) => {
+        if (e.key === "Escape") closeGeneGraphsPopover();
+    };
+    const onOutside = (e) => {
+        if (!pop.contains(e.target)) closeGeneGraphsPopover();
+    };
+    // A fixed popover doesn't follow scrolled bars, so close on scroll/resize —
+    // but ignore scrolls that originate inside the popover's own list so the
+    // wheel can scroll it.
+    const onResize = () => closeGeneGraphsPopover();
+    const onScroll = (e) => {
+        if (e.target && pop.contains(e.target)) return;
+        closeGeneGraphsPopover();
+    };
+    const chartBody = document.getElementById("ga-gene-frequency");
+
+    // Defer the outside-click listener so this same click doesn't close it.
+    setTimeout(() => document.addEventListener("mousedown", onOutside), 0);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onScroll, true);
+    chartBody?.addEventListener("scroll", onScroll, true);
+
+    _geneGraphsPopoverCleanup = () => {
+        document.removeEventListener("mousedown", onOutside);
+        document.removeEventListener("keydown", onKey);
+        window.removeEventListener("resize", onResize);
+        window.removeEventListener("scroll", onScroll, true);
+        chartBody?.removeEventListener("scroll", onScroll, true);
+        pop.remove();
+    };
 }
 
 /**
