@@ -5,7 +5,7 @@
 // visualizations:
 //   1. All-edges circle plot (circos) across all graphs
 //   2. Edge variation (SV) type frequency bar chart
-//   3. Edge weight distribution histogram
+//   3. Nodes vs edges scatter (zoom/pan, click a point to open that graph)
 //   4. Per-graph summary statistics table
 //
 // The dashboard is bidirectionally connected to the single-graph view:
@@ -68,8 +68,6 @@ let _lastFilteredAgg = null;
 // changed — switching Graph View <-> Global Analysis repeatedly was re-drawing
 // every chart each time even though the underlying data was identical.
 let _lastRenderSignature = null;
-
-const SCATTER_MAX_POINTS = 2000; // circles drawn in the nodes-vs-edges scatter
 
 // --------------------------------------------------------------------------
 // Global-analysis graph filters (Phase C). Filters which graphs are INCLUDED
@@ -882,7 +880,7 @@ const _chartLastSize = new WeakMap();
 function reRenderResizeCharts() {
     if (!_resizeChartData) return;
     const {
-        scatter, svbox, svtype, hist, pathLen, pathsPerGraph,
+        scatter, svbox, svtype, pathLen, pathsPerGraph,
         geneShareDist, genesPerGraph,
     } = _resizeChartData;
     if (scatter && scatter.el && scatter.data) {
@@ -893,9 +891,6 @@ function reRenderResizeCharts() {
     }
     if (svtype && svtype.el && svtype.data) {
         renderSvTypeFrequency(svtype.el, svtype.data);
-    }
-    if (hist && hist.el && hist.data) {
-        renderWeightHistogram(hist.el, hist.data);
     }
     if (pathLen && pathLen.el && pathLen.data) {
         renderPathLengthDistribution(pathLen.el, pathLen.data);
@@ -937,7 +932,6 @@ function setupChartResizeObserver() {
         "ga-nodes-edges-scatter",
         "ga-weight-by-svtype",
         "ga-svtype-chart",
-        "ga-weight-hist",
         "ga-path-len-dist",
         "ga-paths-per-graph",
         "ga-gene-sharing-dist",
@@ -1582,108 +1576,9 @@ function renderSvTypeFrequency(container, svTypeCounts) {
         .text((d) => d.count);
 }
 
-function renderWeightHistogram(container, weights) {
-    const d3 = window.d3;
-    container.innerHTML = "";
-
-    if (!weights.length) {
-        container.innerHTML =
-            '<div class="ga-empty">No edge weights to plot.</div>';
-        return;
-    }
-
-    const { W, H } = measureChartBox(container, 480, 320);
-    const margin = { top: 16, right: 16, bottom: 40, left: 48 };
-    const innerW = W - margin.left - margin.right;
-    const innerH = H - margin.top - margin.bottom;
-
-    const svg = d3
-        .select(container)
-        .append("svg")
-        .attr("width", W)
-        .attr("height", H)
-        .attr("viewBox", `0 0 ${W} ${H}`)
-        .style("display", "block");
-
-    const defs = svg.append("defs");
-    const uid = `gawh-${Math.random().toString(36).slice(2, 8)}`;
-
-    const g = svg
-        .append("g")
-        .attr("transform", `translate(${margin.left},${margin.top})`);
-
-    const maxW = d3.max(weights);
-    const x = d3.scaleLinear().domain([0, maxW]).nice().range([0, innerW]);
-
-    const bins = d3
-        .bin()
-        .domain(x.domain())
-        .thresholds(Math.min(20, Math.max(5, Math.ceil(Math.sqrt(weights.length)))))(
-            weights
-        );
-
-    const maxCount = d3.max(bins, (b) => b.length) || 1;
-    const y = d3
-        .scaleLinear()
-        .domain([0, maxCount])
-        .nice()
-        .range([innerH, 0]);
-
-    // Publication-grade sequential color: taller (more frequent) bins are
-    // deeper. Uses ColorBrewer "Blues"-style interpolation for print clarity.
-    const colorScale = d3
-        .scaleSequential(d3.interpolateBlues)
-        .domain([0, maxCount * 1.15]);
-
-    // Light horizontal gridlines.
-    g.append("g")
-        .attr("class", "ga-grid")
-        .call(d3.axisLeft(y).ticks(5).tickSize(-innerW).tickFormat(""))
-        .call((sel) => sel.select(".domain").remove())
-        .call((sel) =>
-            sel.selectAll("line").attr("stroke", "rgba(0,0,0,0.06)")
-        );
-
-    // Per-bin vertical gradient for depth.
-    bins.forEach((b, i) => {
-        b._fill = makeBarGradient(defs, `${uid}-${i}`, colorScale(b.length));
-    });
-
-    g.selectAll(".ga-hist-bar")
-        .data(bins)
-        .join("rect")
-        .attr("class", "ga-bar ga-hist-bar")
-        .attr("x", (b) => x(b.x0) + 1)
-        .attr("y", (b) => y(b.length))
-        .attr("width", (b) => Math.max(0, x(b.x1) - x(b.x0) - 1))
-        .attr("height", (b) => innerH - y(b.length))
-        .attr("rx", 2)
-        .attr("fill", (b) => b._fill)
-        .attr("stroke", (b) => d3.color(colorScale(b.length)).darker(0.5).formatHex())
-        .attr("stroke-width", 0.6)
-        .append("title")
-        .text((b) => `weight ${b.x0}–${b.x1}: ${b.length} edge(s)`);
-
-    g.append("g")
-        .attr("transform", `translate(0,${innerH})`)
-        .call(d3.axisBottom(x).ticks(6))
-        .style("font-size", "10.5px");
-
-    g.append("g").call(d3.axisLeft(y).ticks(5)).style("font-size", "10.5px");
-
-    // Axis label
-    svg.append("text")
-        .attr("x", margin.left + innerW / 2)
-        .attr("y", H - 4)
-        .attr("text-anchor", "middle")
-        .style("font-size", "11.5px")
-        .style("font-weight", "600")
-        .style("fill", "var(--bs-body-color, #333)")
-        .text("Edge weight");
-}
-
 // --------------------------------------------------------------------------
-// Nodes vs Edges per graph (scatter). Click a point to open that graph.
+// Nodes vs Edges per graph (scatter). Zoom/pan to separate overlapping points;
+// click a point to open that graph.
 // --------------------------------------------------------------------------
 function renderNodesEdgesScatter(container, perGraph) {
     const d3 = window.d3;
@@ -1712,49 +1607,51 @@ function renderNodesEdgesScatter(container, perGraph) {
         .style("display", "block")
         .style("max-width", "100%");
 
+    // Unique clip-path id so points/gridlines never spill past the plot area
+    // while zoomed/panned (multiple scatter instances can coexist after resize).
+    const uid = `gasc-${Math.random().toString(36).slice(2, 8)}`;
+    svg.append("defs")
+        .append("clipPath")
+        .attr("id", uid)
+        .append("rect")
+        .attr("width", innerW)
+        .attr("height", innerH);
+
     const g = svg
         .append("g")
         .attr("transform", `translate(${margin.left},${margin.top})`);
 
+    // Base (un-zoomed) scales. Zoom rescales copies of these each frame.
     const maxNodes = d3.max(perGraph, (d) => d.nodeCount) || 1;
     const maxEdges = d3.max(perGraph, (d) => d.edgeCount) || 1;
     const x = d3.scaleLinear().domain([0, maxNodes]).nice().range([0, innerW]);
     const y = d3.scaleLinear().domain([0, maxEdges]).nice().range([innerH, 0]);
 
-    // Cap the number of drawn circles for very large files. We keep the axis
-    // domains from the full dataset (above) and evenly sample the points so the
-    // shape of the distribution is preserved without drawing 7000+ nodes.
-    let points = perGraph;
-    if (perGraph.length > SCATTER_MAX_POINTS) {
-        const step = perGraph.length / SCATTER_MAX_POINTS;
-        points = [];
-        for (let i = 0; i < perGraph.length; i += step) {
-            points.push(perGraph[Math.floor(i)]);
-        }
-    }
-
-    // Gridlines
-    g.append("g")
-        .call(d3.axisLeft(y).ticks(5).tickSize(-innerW).tickFormat(""))
-        .call((sel) => sel.select(".domain").remove())
-        .call((sel) => sel.selectAll("line").attr("stroke", "rgba(0,0,0,0.06)"));
-
-    // Faint y=x reference line for context.
-    const lim = Math.min(x.domain()[1], y.domain()[1]);
-    g.append("line")
-        .attr("x1", x(0)).attr("y1", y(0))
-        .attr("x2", x(lim)).attr("y2", y(lim))
-        .attr("stroke", "rgba(0,0,0,0.18)")
-        .attr("stroke-dasharray", "4 4")
-        .attr("stroke-width", 1);
-
-    g.append("g")
+    // Axis groups (kept so the zoom handler can redraw them each frame).
+    const gGrid = g.append("g").attr("class", "ga-scatter-grid");
+    const gxAxis = g
+        .append("g")
+        .attr("class", "ga-scatter-xaxis")
         .attr("transform", `translate(0,${innerH})`)
-        .call(d3.axisBottom(x).ticks(6))
         .style("font-size", "10.5px");
-    g.append("g").call(d3.axisLeft(y).ticks(5)).style("font-size", "10.5px");
+    const gyAxis = g
+        .append("g")
+        .attr("class", "ga-scatter-yaxis")
+        .style("font-size", "10.5px");
 
-    // Axis labels
+    const drawGrid = (sy) =>
+        gGrid
+            .call(d3.axisLeft(sy).ticks(5).tickSize(-innerW).tickFormat(""))
+            .call((sel) => sel.select(".domain").remove())
+            .call((sel) =>
+                sel.selectAll("line").attr("stroke", "rgba(0,0,0,0.06)")
+            );
+    const drawAxes = (sx, sy) => {
+        gxAxis.call(d3.axisBottom(sx).ticks(6));
+        gyAxis.call(d3.axisLeft(sy).ticks(5));
+    };
+
+    // Axis labels (fixed; outside the zoomed plot area).
     svg.append("text")
         .attr("x", margin.left + innerW / 2)
         .attr("y", H - 4)
@@ -1773,30 +1670,116 @@ function renderNodesEdgesScatter(container, perGraph) {
         .style("fill", "var(--bs-body-color, #333)")
         .text("Edges");
 
-    g.selectAll(".ga-scatter-pt")
-        .data(points)
+    // Everything inside the plot area (reference line + points) is clipped so it
+    // stays within the axes while panning/zooming.
+    const plot = g.append("g").attr("clip-path", `url(#${uid})`);
+
+    // Faint y=x reference line for context (rescaled with the zoom).
+    const lim = Math.min(x.domain()[1], y.domain()[1]);
+    const refLine = plot
+        .append("line")
+        .attr("class", "ga-scatter-ref")
+        .attr("stroke", "rgba(0,0,0,0.18)")
+        .attr("stroke-dasharray", "4 4")
+        .attr("stroke-width", 1);
+
+    // Draw every graph as its own circle (no sampling): zooming separates
+    // overlapping points so any of them can be hovered/clicked.
+    const dots = plot
+        .selectAll(".ga-scatter-pt")
+        .data(perGraph)
         .join("circle")
         .attr("class", "ga-scatter-pt")
-        .attr("cx", (d) => x(d.nodeCount))
-        .attr("cy", (d) => y(d.edgeCount))
         .attr("r", 6)
         .attr("fill", "var(--aurora-primary, #0d6efd)")
         .attr("fill-opacity", 0.7)
         .attr("stroke", "#fff")
         .attr("stroke-width", 1.2)
         .style("cursor", "pointer")
-        .on("mouseenter", function() {
+        .on("mouseenter", function () {
             d3.select(this).attr("r", 8).attr("fill-opacity", 1);
         })
-        .on("mouseleave", function() {
+        .on("mouseleave", function () {
             d3.select(this).attr("r", 6).attr("fill-opacity", 0.7);
-        })
-        .on("click", (event, d) => navigateToGraph(d.graphIndex))
-        .append("title")
-        .text(
-            (d) =>
-                `${d.graphId || `Graph ${d.graphIndex + 1}`}\nnodes: ${d.nodeCount}, edges: ${d.edgeCount}`
+        });
+    dots.append("title").text(
+        (d) =>
+            `${d.graphId || `Graph ${d.graphIndex + 1}`}\nnodes: ${d.nodeCount}, edges: ${d.edgeCount}`
+    );
+
+    // Position points/reference line/axes for a given (possibly zoomed) scale.
+    const positionFor = (sx, sy) => {
+        dots.attr("cx", (d) => sx(d.nodeCount)).attr("cy", (d) =>
+            sy(d.edgeCount)
         );
+        refLine
+            .attr("x1", sx(0))
+            .attr("y1", sy(0))
+            .attr("x2", sx(lim))
+            .attr("y2", sy(lim));
+        drawGrid(sy);
+        drawAxes(sx, sy);
+    };
+
+    positionFor(x, y);
+
+    // --- Click vs. drag disambiguation --------------------------------------
+    // A click that ends a pan must not navigate. Track pointer movement between
+    // down and up; only treat it as a click if it barely moved.
+    let downPt = null;
+    dots.on("pointerdown", (event) => {
+        downPt = [event.clientX, event.clientY];
+    }).on("click", (event, d) => {
+        if (downPt) {
+            const dx = event.clientX - downPt[0];
+            const dy = event.clientY - downPt[1];
+            downPt = null;
+            if (Math.hypot(dx, dy) > 4) return; // was a drag/pan, not a click
+        }
+        navigateToGraph(d.graphIndex);
+    });
+
+    // --- Zoom / pan ---------------------------------------------------------
+    // The zoom behavior lives on the <svg>, so pointer positions and the zoom
+    // transform are in svg coordinates. Rescale margin-shifted copies of the
+    // scales, then carry the resulting domains back to the plot-local ones;
+    // otherwise zoom anchors off-cursor by the margin.
+    const zx = x.copy().range([margin.left, margin.left + innerW]);
+    const zy = y.copy().range([margin.top + innerH, margin.top]);
+    const plotExtent = [
+        [margin.left, margin.top],
+        [margin.left + innerW, margin.top + innerH],
+    ];
+    const zoom = d3
+        .zoom()
+        .scaleExtent([1, 40])
+        .translateExtent(plotExtent)
+        .extent(plotExtent)
+        // Wheel zoom and primary-button drag only.
+        .filter((event) => !event.button)
+        // d3-zoom swallows mouseup (window capture), so the grab cursor must
+        // follow the gesture's own start/end events.
+        .on("start", (event) => {
+            if (event.sourceEvent && event.sourceEvent.type === "mousedown") {
+                svg.style("cursor", "grabbing");
+            }
+        })
+        .on("zoom", (event) => {
+            const t = event.transform;
+            positionFor(
+                x.copy().domain(t.rescaleX(zx).domain()),
+                y.copy().domain(t.rescaleY(zy).domain())
+            );
+        })
+        .on("end", () => svg.style("cursor", "grab"));
+
+    svg.call(zoom)
+        // Override d3-zoom's default double-click-to-zoom: reset to full view.
+        .on("dblclick.zoom", null)
+        .on("dblclick", () => {
+            svg.transition().duration(250).call(zoom.transform, d3.zoomIdentity);
+        })
+        .style("cursor", "grab");
 }
 
 // --------------------------------------------------------------------------
@@ -2844,7 +2827,6 @@ export async function renderGeneAnalysis(opts = {}) {
 export async function renderGlobalAnalysis(opts = {}) {
     const summaryEl = document.getElementById("ga-summary-table");
     const svTypeEl = document.getElementById("ga-svtype-chart");
-    const histEl = document.getElementById("ga-weight-hist");
     const circleEl = document.getElementById("ga-circle-plot");
     const scatterEl = document.getElementById("ga-nodes-edges-scatter");
     const sizeDistEl = document.getElementById("ga-size-dist");
@@ -2853,7 +2835,7 @@ export async function renderGlobalAnalysis(opts = {}) {
     const pathsPerGraphEl = document.getElementById("ga-paths-per-graph");
     const kpiEl = document.getElementById("ga-kpi-strip");
 
-    if (!summaryEl || !svTypeEl || !histEl || !circleEl) {
+    if (!summaryEl || !svTypeEl || !circleEl) {
         console.warn("[globalAnalysis] Dashboard containers not found");
         return;
     }
@@ -2878,7 +2860,6 @@ export async function renderGlobalAnalysis(opts = {}) {
             '<div class="ga-empty"><i class="bi bi-info-circle me-2"></i>Upload a TSG/GTA file to see global analysis.</div>';
         summaryEl.innerHTML = empty;
         svTypeEl.innerHTML = "";
-        histEl.innerHTML = "";
         circleEl.innerHTML = "";
         if (scatterEl) scatterEl.innerHTML = "";
         if (sizeDistEl) sizeDistEl.innerHTML = "";
@@ -2940,7 +2921,6 @@ export async function renderGlobalAnalysis(opts = {}) {
     renderKpiStrip(agg);
     renderSummaryTable(summaryEl, agg.perGraph, agg);
     renderSvTypeFrequency(svTypeEl, agg.svTypeCounts);
-    renderWeightHistogram(histEl, agg.weights);
     if (scatterEl) renderNodesEdgesScatter(scatterEl, agg.perGraph);
     if (svBoxEl) renderWeightBySvType(svBoxEl, agg.breakpoints);
     if (sizeDistEl) renderSizeDistribution(sizeDistEl, agg.perGraph);
@@ -2954,7 +2934,6 @@ export async function renderGlobalAnalysis(opts = {}) {
         scatter: { el: scatterEl, data: agg.perGraph },
         svbox: { el: svBoxEl, data: agg.breakpoints },
         svtype: { el: svTypeEl, data: agg.svTypeCounts },
-        hist: { el: histEl, data: agg.weights },
         pathLen: { el: pathLenEl, data: agg.allPathLengths },
         pathsPerGraph: { el: pathsPerGraphEl, data: agg.pathCounts },
     };

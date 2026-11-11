@@ -8,7 +8,7 @@ const RELEASE_NOTES = {
   version: "1.3.0",
   date: "2026-06-25",
   features: [
-    "Global Analysis: cross-graph dashboard with summary table, SV-type frequency, weight distribution, and an all-edges circle plot — linked to the single-graph view",
+    "Global Analysis: cross-graph dashboard with summary table, SV-type frequency, a zoomable nodes-vs-edges scatter, and an all-edges circle plot — linked to the single-graph view",
     "Graph selector now shows graph IDs for multi-graph TSG files",
     "Breakpoint Circle Plot: hg38 karyotype with SV-type coloring, gene annotations in tooltips, and selectable tooltip text",
   ],
