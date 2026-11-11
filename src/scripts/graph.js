@@ -53,25 +53,27 @@ export const STATE = {
 
 window.STATE = STATE;
 
-// Get the "Change Layout" button element
-layoutSelect.addEventListener("change", () => {
-    // Get the selected layout from the select element
-    const selectedLayout = document.getElementById("layoutSelect").value;
+// Re-run the layout when the layout <select> changes
+const layoutSelectEl = document.getElementById("layoutSelect");
+if (layoutSelectEl) {
+    layoutSelectEl.addEventListener("change", () => {
+        if (STATE.cy === null) return;
 
-    if (STATE.cy === null) return;
-
-    // Apply the chosen layout
-    STATE.cy
-        .layout({
-            name: selectedLayout,
-            animate: true, // You can adjust animation settings if needed
-            fit: true,
-            padding: 10,
-            avoidOverlap: true,
-            rankDir: "LR",
-        })
-        .run();
-});
+        // Apply the chosen layout
+        STATE.cy
+            .layout({
+                name: layoutSelectEl.value,
+                animate: true, // You can adjust animation settings if needed
+                fit: true,
+                padding: 10,
+                avoidOverlap: true,
+                rankDir: "LR",
+            })
+            .run();
+    });
+} else {
+    console.warn("Element with ID 'layoutSelect' not found in the DOM");
+}
 
 
 // Filter walks by possiblePaths
