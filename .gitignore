@@ -24,3 +24,5 @@ CLAUDE.md
 .claude/
 data/
 .opencode/
+.omo
+AGENTS.md
