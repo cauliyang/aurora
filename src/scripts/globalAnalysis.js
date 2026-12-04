@@ -587,7 +587,14 @@ function accumulateGraph(gi, jsonStr, acc) {
     let maxPathNodes =
         (STATE.graph_max_path_len && STATE.graph_max_path_len[gi]) || null;
     if (maxPathNodes == null && pathLengths.length) {
-        maxPathNodes = Math.max(...pathLengths);
+        // Avoid Math.max(...pathLengths): a graph can carry an unbounded
+        // number of explicit P-line path lengths, and spreading a large array
+        // into a function call overflows the stack. Reduce instead.
+        let m = -Infinity;
+        for (const len of pathLengths) {
+            if (len > m) m = len;
+        }
+        maxPathNodes = m;
     }
     if (maxPathNodes == null) {
         maxPathNodes = maxPathFromPossiblePaths(graph);
@@ -2704,6 +2711,11 @@ function renderGenesPerGraph(container, gene) {
  * new file is uploaded, since gene annotation must be explicitly re-triggered.
  */
 export function resetGeneAnalysis() {
+    // The popover is appended to document.body (outside these containers) and
+    // wires up document/window-level listeners, so clearing the panels'
+    // innerHTML below would otherwise leave it (and its listeners) behind.
+    closeGeneGraphsPopover();
+
     const freqEl = document.getElementById("ga-gene-frequency");
     const shareEl = document.getElementById("ga-gene-sharing");
     const shareDistEl = document.getElementById("ga-gene-sharing-dist");

@@ -740,8 +740,8 @@ export function renderCirclePlot(container, items, opts = {}) {
 
     // ----- Weight scales -----
     const weights = items.map((b) => b.weight);
-    const maxW = Math.max(...weights, 1);
-    const minWv = Math.min(...weights, 1);
+    const maxW = weights.reduce((m, w) => (w > m ? w : m), 1);
+    const minWv = weights.reduce((m, w) => (w < m ? w : m), 1);
     const widthScale = d3.scaleLinear().domain([minWv, maxW]).range([1.2, 4.5]).clamp(true);
     const opacityScale = d3.scaleLinear().domain([minWv, maxW]).range([0.55, 0.92]).clamp(true);
 
@@ -1350,7 +1350,7 @@ export function renderLegend(legendEl, types, activeTypes, onToggle) {
         if (!activeTypes.has(t)) chip.classList.add("disabled");
         chip.innerHTML = `
       <span class="cp-legend-swatch" style="background:${colorFor(t)}"></span>
-      <span>${t}</span>`;
+      <span>${escapeHtml(t)}</span>`;
         chip.addEventListener("click", () => {
             if (activeTypes.has(t)) activeTypes.delete(t);
             else activeTypes.add(t);

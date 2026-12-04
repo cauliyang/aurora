@@ -6,10 +6,22 @@ import { STATE } from "./graph";
 // Define the path to the gene data file
 const geneDataUrl = new URL("../assets/genes.txt", import.meta.url).href;
 
+// Escape user/file-derived text before inserting into innerHTML.
+function escapeHtml(s) {
+  if (s == null) return "";
+  return String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 // In-memory gene database
 let geneDatabase = [];
 let isGeneDataLoaded = false;
 let isLoading = false;
+let geneDataLoadPromise = null;
 let assetLoadingAttempted = false;
 
 // Chromosome-indexed gene lookup for efficient queries.
@@ -320,16 +332,20 @@ function parseGeneData(text) {
  * Try to load gene data from different sources in a priority order
  */
 export async function loadGeneData() {
-  if (isLoading) {
-    return false;
-  }
-
   if (isGeneDataLoaded && geneDatabase.length > 0) {
     return true;
   }
 
-  isLoading = true;
+  if (isLoading) {
+    return geneDataLoadPromise;
+  }
 
+  isLoading = true;
+  geneDataLoadPromise = loadGeneDataInternal();
+  return geneDataLoadPromise;
+}
+
+async function loadGeneDataInternal() {
   try {
     // Show loading indicator
     updateAnnotationStatus("Loading gene annotations...");
@@ -399,6 +415,7 @@ export async function loadGeneData() {
     return isGeneDataLoaded && geneDatabase.length > 0;
   } finally {
     isLoading = false;
+    geneDataLoadPromise = null;
   }
 }
 
@@ -815,18 +832,18 @@ export function renderGeneAnnotations(node, container) {
               <tr>
                 <td>
                   <a href="https://www.ncbi.nlm.nih.gov/gene/?term=${
-                    gene.geneName
+                    encodeURIComponent(gene.geneName)
                   }"
                      target="_blank" class="text-decoration-none">
-                    ${gene.geneName}
+                    ${escapeHtml(gene.geneName)}
                     <i class="bi bi-box-arrow-up-right text-muted small ms-1"></i>
                   </a>
-                  <div class="small text-muted">${gene.geneId}</div>
+                  <div class="small text-muted">${escapeHtml(gene.geneId)}</div>
                 </td>
                 <td class="small">
                   ${gene.start?.toLocaleString()}-${gene.end?.toLocaleString()}
                 </td>
-                <td>${gene.strand}</td>
+                <td>${escapeHtml(gene.strand)}</td>
                 <td class="text-center">${gene.exonCount || "-"}</td>
                 <td>
                   <div class="progress" style="height: 5px;">

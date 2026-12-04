@@ -5,7 +5,7 @@ import tidytree from "cytoscape-tidytree";
 import euler from "cytoscape-euler";
 import spread from "cytoscape-spread";
 
-import { hideSingletonNodes, setupClickEvent } from "./graphUtilities";
+import { escapeHtml, hideSingletonNodes, setupClickEvent } from "./graphUtilities";
 import { initializeGraph } from "./graphSetup";
 import { createTooltip } from "./tooltip";
 import { dfs } from "./graphUtilities";
@@ -393,13 +393,18 @@ if (document.readyState === "loading") {
     initializeEmptyState();
 }
 
-// Function to get color based on weight
+function handleBackgroundTap(evt) {
+    if (evt.target === STATE.cy) {
+        clearNodeHighlights(STATE.cy);
+    }
+}
+
 function setupGraphInteractions() {
-    STATE.cy.on("tap", (evt) => {
-        if (evt.target === STATE.cy) {
-            clearNodeHighlights(STATE.cy);
-        }
-    });
+    // Runs again on every filter change against the same STATE.cy instance;
+    // rebind by handler reference so listeners do not pile up. (Cytoscape
+    // namespaced listeners do not fire for plain "tap" events.)
+    STATE.cy.off("tap", handleBackgroundTap);
+    STATE.cy.on("tap", handleBackgroundTap);
 
     displayWalks();
     setupClickEvent();
@@ -849,8 +854,8 @@ function generatePathVisualization(walk) {
             }">
                 <div class="node-dot"></div>
                 <button class="node-label clickable-node-id" title="${
-                  nodeData.id
-                }" data-node-id="${nodeData.id}">${displayName}</button>
+                  escapeHtml(nodeData.id)
+                }" data-node-id="${escapeHtml(nodeData.id)}">${escapeHtml(displayName)}</button>
                 ${
                   index < walk.length - 1
                     ? '<div class="node-arrow"><i class="bi bi-arrow-right"></i></div>'
@@ -1208,12 +1213,12 @@ function updateNodeRankingModal(cy) {
     listItem.innerHTML = `
       <div class="row">
         <div class="col-1">${index + 1}</div>
-        <div class="col-4">${node.name}</div>
+        <div class="col-4">${escapeHtml(node.name)}</div>
         <div class="col-3">${node.ptc.toFixed(4)}</div>
-        <div class="col-2">${node.class}</div>
+        <div class="col-2">${escapeHtml(node.class)}</div>
         <div class="col-2">
           <button class="btn btn-sm btn-primary highlight-node" data-node-id="${
-            node.id
+            escapeHtml(node.id)
           }">
             Highlight
           </button>

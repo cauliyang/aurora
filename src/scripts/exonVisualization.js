@@ -296,7 +296,7 @@ function renderExonVisualization(exons, containerElement, parentContainer, chrom
                 .style('opacity', 1);
 
             // Show tooltip with exon information
-            const tooltip = d3.select('#tooltip');
+            const tooltip = d3.select('#exon-tooltip');
             if (tooltip.empty()) {
                 console.warn('Tooltip element not found');
                 return;
@@ -332,7 +332,7 @@ function renderExonVisualization(exons, containerElement, parentContainer, chrom
                 .style('opacity', 0);
 
             // Hide tooltip
-            const tooltip = d3.select('#tooltip');
+            const tooltip = d3.select('#exon-tooltip');
             if (!tooltip.empty()) {
                 tooltip.transition()
                     .duration(200)
@@ -430,9 +430,9 @@ export function showExonVisualizationModal(exonsStr, title = "Node Structure", c
     let modal = document.getElementById('exonVisualizationModal');
 
     // Create tooltip container if it doesn't exist
-    if (!document.getElementById('tooltip')) {
+    if (!document.getElementById('exon-tooltip')) {
         const tooltip = document.createElement('div');
-        tooltip.id = 'tooltip';
+        tooltip.id = 'exon-tooltip';
         tooltip.className = 'exon-tooltip-container';
         tooltip.style.position = 'absolute';
         tooltip.style.opacity = '0';

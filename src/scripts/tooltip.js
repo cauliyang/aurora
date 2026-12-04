@@ -1,4 +1,5 @@
 import { STATE } from "./graph";
+import { escapeHtml } from "./graphUtilities";
 
 function createTooltipContent(elementData, element) {
   const isNode = element.isNode();
@@ -16,14 +17,14 @@ function createTooltipContent(elementData, element) {
     // Display basic node info (ID, name if available)
     content += `<div class="tooltip-section">
             <div class="tooltip-title">ID:</div>
-            <div class="tooltip-value">${elementData.id || "N/A"}</div>
+            <div class="tooltip-value">${escapeHtml(elementData.id || "N/A")}</div>
         </div>`;
 
     // If name exists and is different from ID, show it
     if (elementData.name && elementData.name !== elementData.id) {
       content += `<div class="tooltip-section">
                 <div class="tooltip-title">Name:</div>
-                <div class="tooltip-value">${elementData.name}</div>
+                <div class="tooltip-value">${escapeHtml(elementData.name)}</div>
             </div>`;
     }
 
@@ -31,9 +32,9 @@ function createTooltipContent(elementData, element) {
     if (elementData.chrom) {
       content += `<div class="tooltip-section">
                 <div class="tooltip-title">Location:</div>
-                <div class="tooltip-value">${elementData.chrom}:${
-        elementData.ref_start?.toLocaleString() || "?"
-      }-${elementData.ref_end?.toLocaleString() || "?"}</div>
+                <div class="tooltip-value">${escapeHtml(elementData.chrom)}:${
+        escapeHtml(elementData.ref_start?.toLocaleString() || "?")
+      }-${escapeHtml(elementData.ref_end?.toLocaleString() || "?")}</div>
             </div>`;
     }
 
@@ -65,17 +66,17 @@ function createTooltipContent(elementData, element) {
     // For edges, show source, target and weight
     content += `<div class="tooltip-section">
             <div class="tooltip-title">Source:</div>
-            <div class="tooltip-value">${elementData.source}</div>
+            <div class="tooltip-value">${escapeHtml(elementData.source)}</div>
         </div>
         <div class="tooltip-section">
             <div class="tooltip-title">Target:</div>
-            <div class="tooltip-value">${elementData.target}</div>
+            <div class="tooltip-value">${escapeHtml(elementData.target)}</div>
         </div>`;
 
     if (elementData.weight !== undefined) {
       content += `<div class="tooltip-section">
                 <div class="tooltip-title">Weight:</div>
-                <div class="tooltip-value weight-value">${elementData.weight}</div>
+                <div class="tooltip-value weight-value">${escapeHtml(elementData.weight)}</div>
             </div>`;
     }
   }
@@ -93,46 +94,61 @@ function createTooltipContent(elementData, element) {
 
 let tooltipDisabled = false; // Initial state is false, tooltip starts enabled
 
+function showTooltip(event) {
+  const target = event.target;
+  const tooltip = document.getElementById("tooltip");
+  tooltip.innerHTML = createTooltipContent(target.data(), target);
+  tooltip.style.display = "block";
+
+  // Position tooltip near the cursor but not directly under it
+  tooltip.style.left = `${event.originalEvent.pageX + 10}px`;
+  tooltip.style.top = `${event.originalEvent.pageY - 10}px`;
+
+  // Add animation class
+  tooltip.classList.add("tooltip-visible");
+}
+
+function hideTooltip() {
+  const tooltip = document.getElementById("tooltip");
+  tooltip.classList.remove("tooltip-visible");
+
+  // Set a small delay before hiding completely to allow smooth transition
+  setTimeout(() => {
+    if (!tooltip.classList.contains("tooltip-visible")) {
+      tooltip.style.display = "none";
+    }
+  }, 300);
+}
+
+// Update tooltip position on mousemove to follow cursor
+function moveTooltip(event) {
+  const tooltip = document.getElementById("tooltip");
+  tooltip.style.left = `${event.originalEvent.pageX + 10}px`;
+  tooltip.style.top = `${event.originalEvent.pageY - 10}px`;
+}
+
+// Unbind by handler reference: Cytoscape namespaced listeners do not fire
+// for plain events, so namespaces cannot be used to scope these.
+function unbindTooltipEvents() {
+  STATE.cy.off("mouseover", "node, edge", showTooltip);
+  STATE.cy.off("mouseout", "node, edge", hideTooltip);
+  STATE.cy.off("mousemove", "node, edge", moveTooltip);
+}
+
 export function createTooltip() {
   // Add tooltip styles to the document
   addTooltipStyles();
 
+  if (!STATE.cy) return;
+
+  // Runs again on every filter change against the same STATE.cy instance
+  unbindTooltipEvents();
+
   // Only setup tooltip events if not disabled
   if (!tooltipDisabled) {
-    STATE.cy.on("mouseover", "node, edge", (event) => {
-      const target = event.target;
-      const elementData = target.data();
-
-      const tooltip = document.getElementById("tooltip");
-      tooltip.innerHTML = createTooltipContent(elementData, target);
-      tooltip.style.display = "block";
-
-      // Position tooltip near the cursor but not directly under it
-      tooltip.style.left = `${event.originalEvent.pageX + 10}px`;
-      tooltip.style.top = `${event.originalEvent.pageY - 10}px`;
-
-      // Add animation class
-      tooltip.classList.add("tooltip-visible");
-    });
-
-    STATE.cy.on("mouseout", "node, edge", () => {
-      const tooltip = document.getElementById("tooltip");
-      tooltip.classList.remove("tooltip-visible");
-
-      // Set a small delay before hiding completely to allow smooth transition
-      setTimeout(() => {
-        if (!tooltip.classList.contains("tooltip-visible")) {
-          tooltip.style.display = "none";
-        }
-      }, 300);
-    });
-
-    // Update tooltip position on mousemove to follow cursor
-    STATE.cy.on("mousemove", "node, edge", (event) => {
-      const tooltip = document.getElementById("tooltip");
-      tooltip.style.left = `${event.originalEvent.pageX + 10}px`;
-      tooltip.style.top = `${event.originalEvent.pageY - 10}px`;
-    });
+    STATE.cy.on("mouseover", "node, edge", showTooltip);
+    STATE.cy.on("mouseout", "node, edge", hideTooltip);
+    STATE.cy.on("mousemove", "node, edge", moveTooltip);
   }
 }
 
@@ -145,9 +161,9 @@ export function toggleTooltip() {
     tooltip.classList.remove("tooltip-visible");
 
     // Remove event listeners when disabled
-    STATE.cy.off("mouseover", "node, edge");
-    STATE.cy.off("mouseout", "node, edge");
-    STATE.cy.off("mousemove", "node, edge");
+    if (STATE.cy) {
+      unbindTooltipEvents();
+    }
   } else {
     createTooltip();
   }

@@ -74,8 +74,14 @@ function serveFile(res, urlPath) {
 }
 
 const server = http.createServer((req, res) => {
-    let urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
-
+    let urlPath;
+    try {
+        urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
+    } catch (err) {
+        res.writeHead(400, { "Content-Type": "text/plain" });
+        res.end("Bad request");
+        return;
+    }
     // Accept BOTH layouts so preview works regardless of how dist/ was built:
     //   - a root-relative build  (assets at /app.*.css)
     //   - a /aurora/ base build   (assets at /aurora/app.*.css)

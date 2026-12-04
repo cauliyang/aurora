@@ -57,44 +57,49 @@ export function dfs(node, currentPath, sinkNodes, isPathValid = true) {
 }
 
 // Update or add this function to improve the info display
+function handleElementTap(evt) {
+    const element = evt.target;
+
+    // Reset previous styles
+    if (STATE.previousClickedElement) {
+        STATE.previousClickedElement.removeClass("selected");
+    }
+
+    // Add selected class to current element
+    element.addClass("selected");
+
+    // Store as previous element for next click
+    STATE.previousClickedElement = element;
+
+    // Show element information in the info panel
+    displayElementInfo(element, document.getElementById("infoContent"));
+
+    // Graph -> Charts linking: when an edge is selected, reflect it in the
+    // Global Analysis dashboard (no-op if the dashboard isn't rendered).
+    if (element.isEdge()) {
+        const svType = getEdgeSvType(element);
+        import("./globalAnalysis.js")
+            .then((m) => {
+                m.highlightInCharts?.(
+                    element.data("id"),
+                    svType,
+                    STATE.currentGraphIndex
+                );
+            })
+            .catch(() => {
+                /* dashboard module optional */
+            });
+    }
+}
+
 export function setupClickEvent() {
-    const { cy, previousClickedElement } = STATE;
-    const infoContent = document.getElementById("infoContent");
+    const { cy } = STATE;
 
-    cy.on("tap", "node, edge", function(evt) {
-        const element = evt.target;
-
-        // Reset previous styles
-        if (previousClickedElement) {
-            previousClickedElement.removeClass("selected");
-        }
-
-        // Add selected class to current element
-        element.addClass("selected");
-
-        // Store as previous element for next click
-        STATE.previousClickedElement = element;
-
-        // Show element information in the info panel
-        displayElementInfo(element, infoContent);
-
-        // Graph -> Charts linking: when an edge is selected, reflect it in the
-        // Global Analysis dashboard (no-op if the dashboard isn't rendered).
-        if (element.isEdge()) {
-            const svType = getEdgeSvType(element);
-            import("./globalAnalysis.js")
-                .then((m) => {
-                    m.highlightInCharts?.(
-                        element.data("id"),
-                        svType,
-                        STATE.currentGraphIndex
-                    );
-                })
-                .catch(() => {
-                    /* dashboard module optional */
-                });
-        }
-    });
+    // setupGraphInteractions() re-runs this on every filter change without
+    // recreating STATE.cy; rebind by handler reference so listeners do not
+    // pile up. (Cytoscape namespaced listeners do not fire for plain "tap".)
+    cy.off("tap", "node, edge", handleElementTap);
+    cy.on("tap", "node, edge", handleElementTap);
 }
 
 /**
@@ -121,6 +126,23 @@ function getEdgeSvType(edge) {
 }
 
 /**
+ * Escape a string for safe insertion into HTML markup. Node/edge data comes
+ * directly from user-supplied JSON/TSG files, so any of it rendered into
+ * info-panel innerHTML must be escaped to avoid script injection.
+ * @param {*} value
+ * @returns {string}
+ */
+export function escapeHtml(value) {
+    if (value === null || value === undefined) return "";
+    return String(value)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+/**
  * Display detailed information about a node or edge in a formatted way
  * @param {Object} element - The Cytoscape node or edge element
  * @param {HTMLElement} container - The HTML container to show the information
@@ -136,8 +158,8 @@ export function displayElementInfo(element, container) {
         html += `
         <div class="info-header-compact">
           <i class="bi bi-circle-fill"></i>
-          <h4>Node: ${data.name || data.id || "Unknown"}</h4>
-          <span class="info-id">${data.id || ""}</span>
+          <h4>Node: ${escapeHtml(data.name || data.id || "Unknown")}</h4>
+          <span class="info-id">${escapeHtml(data.id || "")}</span>
         </div>`;
 
         // Basic stats
@@ -158,12 +180,12 @@ export function displayElementInfo(element, container) {
         <div class="info-section">
           <div class="info-section-title"><i class="bi bi-geo-alt-fill"></i> Genomic Location</div>
           <div class="genomic-bar">
-            <span class="genomic-badge chrom">${data.chrom || "N/A"}</span>
+            <span class="genomic-badge chrom">${escapeHtml(data.chrom || "N/A")}</span>
             <span class="genomic-badge ${strandClass}">${data.strand === '+' ? '+ Forward' : data.strand === '-' ? '- Reverse' : 'N/A'}</span>
           </div>
           <div class="position-grid">
-            <div><div class="pos-val">${data.ref_start?.toLocaleString() || "N/A"}</div><div class="pos-label">Start</div></div>
-            <div><div class="pos-val">${data.ref_end?.toLocaleString() || "N/A"}</div><div class="pos-label">End</div></div>
+            <div><div class="pos-val">${escapeHtml(data.ref_start?.toLocaleString() || "N/A")}</div><div class="pos-label">Start</div></div>
+            <div><div class="pos-val">${escapeHtml(data.ref_end?.toLocaleString() || "N/A")}</div><div class="pos-label">End</div></div>
             <div><div class="pos-val">${length ? length.toLocaleString() : "N/A"}</div><div class="pos-label">${length ? 'Length (bp)' : 'Length'}</div></div>
           </div>
         </div>`;
@@ -233,8 +255,8 @@ export function displayElementInfo(element, container) {
         html += `
         <div class="info-header-compact">
           <i class="bi bi-arrow-right-circle-fill"></i>
-          <h4>${edgeLabel}</h4>
-          <span class="info-id">${data.id || ""}</span>
+          <h4>${escapeHtml(edgeLabel)}</h4>
+          <span class="info-id">${escapeHtml(data.id || "")}</span>
         </div>`;
 
         // Edge flow visualization
@@ -243,7 +265,7 @@ export function displayElementInfo(element, container) {
           <div class="edge-flow">
             <div class="edge-endpoint">
               <div class="ep-label">Source</div>
-              <code>${data.source || "N/A"}</code>
+              <code>${escapeHtml(data.source || "N/A")}</code>
             </div>
             <div class="edge-arrow">
               <i class="bi bi-arrow-right"></i>
@@ -251,7 +273,7 @@ export function displayElementInfo(element, container) {
             </div>
             <div class="edge-endpoint">
               <div class="ep-label">Target</div>
-              <code>${data.target || "N/A"}</code>
+              <code>${escapeHtml(data.target || "N/A")}</code>
             </div>
           </div>
         </div>`;
@@ -263,22 +285,22 @@ export function displayElementInfo(element, container) {
         <div class="info-section">
           <div class="info-section-title"><i class="bi bi-geo-alt-fill"></i> Breakpoints</div>
           <div class="position-grid">
-            <div><div class="pos-val">${bp.chr1}</div><div class="pos-label">Chr A</div></div>
+            <div><div class="pos-val">${escapeHtml(bp.chr1)}</div><div class="pos-label">Chr A</div></div>
             <div><div class="pos-val">${bp.pos1.toLocaleString()}</div><div class="pos-label">Pos A</div></div>
-            <div><div class="pos-val">${bp.chr2}</div><div class="pos-label">Chr B</div></div>
+            <div><div class="pos-val">${escapeHtml(bp.chr2)}</div><div class="pos-label">Chr B</div></div>
             <div><div class="pos-val">${bp.pos2.toLocaleString()}</div><div class="pos-label">Pos B</div></div>
           </div>
           <div class="genomic-bar mt-2">
-            <span class="genomic-badge chrom">${bp.svType}</span>
+            <span class="genomic-badge chrom">${escapeHtml(bp.svType)}</span>
             ${(() => {
         const jsr = data.jsr ?? data.sr;
         return jsr !== undefined && jsr !== null && jsr !== "" ?
-            `<span class="genomic-badge" title="Junction support reads">JSR ${jsr}</span>` : "";
+            `<span class="genomic-badge" title="Junction support reads">JSR ${escapeHtml(jsr)}</span>` : "";
     })()}
-            ${data.insertion_info ? `<span class="genomic-badge">${data.insertion_info}</span>` : ''}
+            ${data.insertion_info ? `<span class="genomic-badge">${escapeHtml(data.insertion_info)}</span>` : ''}
           </div>
           <div class="mt-2">
-            <button class="btn btn-sm btn-outline-primary edge-circle-plot-btn" data-edge-id="${data.id || ''}">
+            <button class="btn btn-sm btn-outline-primary edge-circle-plot-btn" data-edge-id="${escapeHtml(data.id || '')}">
               <i class="bi bi-circle-half me-1"></i> View on Circle Plot
             </button>
           </div>
@@ -322,7 +344,7 @@ export function displayElementInfo(element, container) {
         additionalProps.forEach(key => {
             html += `
           <div class="prop-row">
-            <span class="prop-key">${key}</span>
+            <span class="prop-key">${escapeHtml(key)}</span>
             <span class="prop-val">${formatValue(data[key], key)}</span>
           </div>`;
         });
@@ -456,7 +478,7 @@ function formatValue(value, propertyName = null) {
                 return formatArrayTable(parsedArray, propertyName);
             } catch (e) {
                 console.warn("Failed to parse array string:", value, e);
-                return String(value);
+                return escapeHtml(value);
             }
         }
         
@@ -471,13 +493,13 @@ function formatValue(value, propertyName = null) {
 
     if (typeof value === "object") {
         try {
-            return `<pre class="code-block">${JSON.stringify(value, null, 2)}</pre>`;
+            return `<pre class="code-block">${escapeHtml(JSON.stringify(value, null, 2))}</pre>`;
         } catch (e) {
-            return String(value);
+            return escapeHtml(String(value));
         }
     }
 
-    return String(value);
+    return escapeHtml(value);
 }
 
 /**
@@ -557,8 +579,9 @@ function formatArrayTable(array, propertyName = null) {
 
     array.forEach((item, index) => {
         const itemId = `item-${tableId}-${index}`;
-        const displayValue = typeof item === 'object' ? JSON.stringify(item) : String(item);
-        const copyValue = displayValue;
+        const rawValue = typeof item === 'object' ? JSON.stringify(item) : String(item);
+        const displayValue = escapeHtml(rawValue);
+        const copyValue = rawValue;
         
         html += `
             <tr>

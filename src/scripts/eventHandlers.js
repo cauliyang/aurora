@@ -94,6 +94,10 @@ if (maximizeButton) {
 }
 
 function toggleLabels() {
+    if (!STATE.cy) {
+        window.showAlert?.("No graph loaded", "error");
+        return;
+    }
     // Update labelsVisible state
     const nodelabelStyle = !getLabelsVisible() ?
 

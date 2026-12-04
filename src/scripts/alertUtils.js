@@ -13,6 +13,14 @@ function showAlert(message, type = "info", timeout = 0) {
     error: { class: "alert-danger", icon: "bi-exclamation-circle" },
   };
 
+  // Escape the message — callers pass file-derived strings (filenames,
+  // parser error text, etc.) straight through, so it must not be trusted
+  // as HTML.
+  const safeMessage = String(message)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+
   // Get the appropriate class and icon
   const alertClass = typeMap[type]?.class || "alert-info";
   const alertIcon = typeMap[type]?.icon || "bi-info-circle";
@@ -28,7 +36,7 @@ function showAlert(message, type = "info", timeout = 0) {
   // Add content with icon
   alertDiv.innerHTML = `
         <i class="bi ${alertIcon} me-2"></i>
-        ${message}
+        ${safeMessage}
         <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
     `;
 
