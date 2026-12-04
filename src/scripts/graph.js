@@ -34,6 +34,9 @@ export const STATE = {
     // per graph, parsed from raw "P" lines. Parallel to graph_jsons. Empty when
     // unavailable (Global Analysis falls back to bounded path enumeration).
     graph_path_lengths: [],
+    // [startNodeId, endNodeId] of every path per graph, parallel to
+    // graph_path_lengths. Used by Global Analysis to classify TSG topology.
+    graph_path_ends: [],
     graph_path_count: [],
     currentGraphIndex: 0, // index of the graph currently loaded into cy
     minEdgeWeight: 1,

@@ -462,7 +462,7 @@ function longestPathNodes(nodes, edges) {
  * @returns {{lengths:number[], capped:boolean}}
  */
 function enumeratePathNodeCounts(nodes, edges, maxPaths = 1000) {
-    if (!nodes.length) return { lengths: [], capped: false };
+    if (!nodes.length) return { lengths: [], ends: [], capped: false };
 
     const indexById = new Map();
     nodes.forEach((n, i) => indexById.set(String(n.id), i));
@@ -487,7 +487,9 @@ function enumeratePathNodeCounts(nodes, edges, maxPaths = 1000) {
     const starts = sources.length ? sources : nodes.map((_, i) => i);
 
     const lengths = [];
+    const ends = []; // [startNodeId, endNodeId] per path, parallel to lengths
     let capped = false;
+    let root = 0;
     const visited = new Array(nodes.length).fill(false);
 
     function dfs(u, depth) {
@@ -499,6 +501,7 @@ function enumeratePathNodeCounts(nodes, edges, maxPaths = 1000) {
         visited[u] = true;
         if (outdeg[u] === 0) {
             lengths.push(depth); // reached a sink; depth = node count on path
+            ends.push([String(nodes[root].id), String(nodes[u].id)]);
         } else {
             for (const v of adj[u]) {
                 if (!visited[v]) dfs(v, depth + 1);
@@ -510,9 +513,107 @@ function enumeratePathNodeCounts(nodes, edges, maxPaths = 1000) {
 
     for (const s of starts) {
         if (capped) break;
+        root = s;
         dfs(s, 1);
     }
-    return { lengths, capped };
+    return { lengths, ends, capped };
+}
+
+// TSG topology classes (ScanMST manuscript, "Classification of TSGs"). Order
+// here is the display order of the chart and the sort order of the column.
+const TOPOLOGY_CLASSES = [
+    {
+        key: "Single-link", group: "Single-link", color: "#8c8c8c",
+        desc: "one segment link joining two segments",
+        glyph: { n: [[0, 0.5], [1, 0.5]], e: [[0, 1]] },
+    },
+    {
+        key: "Fan-in", group: "Simple-path", color: "#377eb8",
+        desc: "multiple start segments converge on a single sink segment",
+        glyph: { n: [[0, 0], [0, 0.5], [0, 1], [1, 0.5]], e: [[0, 3], [1, 3], [2, 3]] },
+    },
+    {
+        key: "Fan-out", group: "Simple-path", color: "#377eb8",
+        desc: "a single start segment diverges to multiple sink segments",
+        glyph: { n: [[0, 0.5], [1, 0], [1, 0.5], [1, 1]], e: [[0, 1], [0, 2], [0, 3]] },
+    },
+    {
+        key: "Bipartite", group: "Simple-path", color: "#377eb8",
+        desc: "single-link paths between two distinct sets of segments",
+        glyph: { n: [[0, 0.1], [0, 0.9], [1, 0.1], [1, 0.9]], e: [[0, 2], [0, 3], [1, 3]] },
+    },
+    {
+        key: "Uni-path", group: "Complex-path", color: "#e6550d",
+        desc: "multi-link paths; a single path per start/sink pair",
+        glyph: { n: [[0, 0.5], [0.5, 0.5], [1, 0.5]], e: [[0, 1], [1, 2]] },
+    },
+    {
+        key: "Equi-path", group: "Complex-path", color: "#e6550d",
+        desc: "multiple equal-length paths between a start/sink pair",
+        glyph: { n: [[0, 0.5], [0.5, 0.05], [0.5, 0.95], [1, 0.5]], e: [[0, 1], [1, 3], [0, 2], [2, 3]] },
+    },
+    {
+        key: "Hetero-path", group: "Complex-path", color: "#e6550d",
+        desc: "paths of differing lengths between a start/sink pair",
+        glyph: { n: [[0, 0.7], [0.5, 0.05], [1, 0.7]], e: [[0, 1], [1, 2], [0, 2]] },
+    },
+    {
+        key: "Unclassified", group: "Unclassified", color: "#bdbdbd",
+        desc: "no links or no paths",
+        glyph: { n: [[0.5, 0.5]], e: [] },
+    },
+];
+const TOPOLOGY_BY_KEY = new Map(TOPOLOGY_CLASSES.map((c, i) => [c.key, { ...c, order: i }]));
+
+/**
+ * Classify a TSG by its transcript paths, following the ScanMST manuscript:
+ * Simple-path graphs (every path is one link) are Fan-in / Fan-out / Bipartite;
+ * Complex-path graphs (some path has several links) are Uni- / Equi- /
+ * Hetero-path by the paths sharing a start/sink pair. Graphs with a single
+ * link are reported separately as "Single-link".
+ * @param {number[]} pathLengths - node count of each path
+ * @param {Array<[string,string]>} pathEnds - [start, sink] id of each path
+ * @param {number} edgeCount
+ * @returns {string} a TOPOLOGY_CLASSES key
+ */
+function classifyTopology(pathLengths, pathEnds, edgeCount) {
+    const n = pathLengths.length;
+    if (!edgeCount || !n || !pathEnds || pathEnds.length !== n) {
+        return "Unclassified";
+    }
+
+    let maxNodes = 0;
+    for (const len of pathLengths) {
+        if (len > maxNodes) maxNodes = len;
+    }
+
+    if (maxNodes <= 2) {
+        if (edgeCount === 1) return "Single-link";
+        const starts = new Set();
+        const sinks = new Set();
+        for (const [s, t] of pathEnds) {
+            starts.add(s);
+            sinks.add(t);
+        }
+        if (sinks.size === 1 && starts.size > 1) return "Fan-in";
+        if (starts.size === 1 && sinks.size > 1) return "Fan-out";
+        return "Bipartite";
+    }
+
+    const lenByPair = new Map();
+    let parallel = false;
+    for (let i = 0; i < n; i++) {
+        const pair = `${pathEnds[i][0]}\u0000${pathEnds[i][1]}`;
+        const seen = lenByPair.get(pair);
+        if (seen === undefined) {
+            lenByPair.set(pair, pathLengths[i]);
+        } else if (seen !== pathLengths[i]) {
+            return "Hetero-path";
+        } else {
+            parallel = true;
+        }
+    }
+    return parallel ? "Equi-path" : "Uni-path";
 }
 
 /**
@@ -575,9 +676,11 @@ function accumulateGraph(gi, jsonStr, acc) {
     // Max path length additionally falls back to possible_paths / topo DP.
     let pathLengths =
         (STATE.graph_path_lengths && STATE.graph_path_lengths[gi]) || null;
+    let pathEnds = (STATE.graph_path_ends && STATE.graph_path_ends[gi]) || null;
     if (!pathLengths || !pathLengths.length) {
         const enumerated = enumeratePathNodeCounts(nodes, edges);
         pathLengths = enumerated.lengths;
+        pathEnds = enumerated.ends;
     }
     const pathCount =
         (STATE.graph_path_count && STATE.graph_path_count[gi] != null) ?
@@ -618,6 +721,7 @@ function accumulateGraph(gi, jsonStr, acc) {
         totalJsr: graphJsrSum,
         maxPathNodes: maxPathNodes || 0,
         pathCount,
+        topology: classifyTopology(pathLengths, pathEnds, edges.length),
         pathLengths, // retained so filtered views can rebuild the distribution
     });
 }
@@ -887,7 +991,7 @@ const _chartLastSize = new WeakMap();
 function reRenderResizeCharts() {
     if (!_resizeChartData) return;
     const {
-        scatter, svbox, svtype, pathLen, pathsPerGraph,
+        scatter, svbox, svtype, pathLen, pathsPerGraph, topology,
         geneShareDist, genesPerGraph,
     } = _resizeChartData;
     if (scatter && scatter.el && scatter.data) {
@@ -904,6 +1008,9 @@ function reRenderResizeCharts() {
     }
     if (pathsPerGraph && pathsPerGraph.el && pathsPerGraph.data) {
         renderPathsPerGraph(pathsPerGraph.el, pathsPerGraph.data);
+    }
+    if (topology && topology.el && topology.data) {
+        renderTopologyClasses(topology.el, topology.data);
     }
     if (geneShareDist && geneShareDist.el && geneShareDist.data) {
         renderGeneSharingDistribution(geneShareDist.el, geneShareDist.data);
@@ -941,6 +1048,7 @@ function setupChartResizeObserver() {
         "ga-svtype-chart",
         "ga-path-len-dist",
         "ga-paths-per-graph",
+        "ga-topology-chart",
         "ga-gene-sharing-dist",
         "ga-genes-per-graph",
     ];
@@ -1024,6 +1132,7 @@ const SUMMARY_COLUMNS = [
     { key: "svTypeCount", label: "SV types", sortable: true, numeric: true, align: "text-end" },
     { key: "totalWeight", label: "\u03A3 weight", sortable: true, numeric: true, align: "text-end" },
     { key: "maxPathNodes", label: "Max path", sortable: true, numeric: true, align: "text-end" },
+    { key: "topology", label: "Topology", sortable: true, numeric: false, align: "" },
     { key: "genes", label: "Genes", sortable: false, numeric: false, align: "" },
 ];
 
@@ -1075,6 +1184,9 @@ function summaryCellValue(g, key) {
     if (key === "genes") {
         return graphGenesString(g).toLowerCase();
     }
+    if (key === "topology") {
+        return TOPOLOGY_BY_KEY.get(g.topology)?.order ?? 0;
+    }
     return g[key] ?? 0;
 }
 
@@ -1095,6 +1207,7 @@ function renderSummaryTable(container, perGraph, agg) {
         perGraph.filter((g) => {
             const label = (g.graphId || `Graph ${g.graphIndex + 1}`).toLowerCase();
             if (label.includes(query)) return true;
+            if ((g.topology || "").toLowerCase().includes(query)) return true;
             return graphGenesString(g).toLowerCase().includes(query);
         }) :
         perGraph;
@@ -1128,6 +1241,8 @@ function renderSummaryTable(container, perGraph, agg) {
           <td class="text-end">${g.svTypeCount}</td>
           <td class="text-end">${g.totalWeight}</td>
           <td class="text-end">${g.maxPathNodes || 0}</td>
+          <td><span class="ga-topo-badge" style="background:${TOPOLOGY_BY_KEY.get(g.topology)?.color || "#bdbdbd"}"
+                title="${escapeHtml(TOPOLOGY_BY_KEY.get(g.topology)?.desc || "")}">${escapeHtml(g.topology)}</span></td>
           <td class="ga-genes-cell"><div class="ga-genes-inner" title="${escapeHtml(genes)}">${escapeHtml(genes)}</div></td>
         </tr>`;
         })
@@ -1137,8 +1252,8 @@ function renderSummaryTable(container, perGraph, agg) {
         <div class="ga-summary-search input-group input-group-sm px-2 py-1">
           <span class="input-group-text"><i class="bi bi-search"></i></span>
           <input type="text" class="form-control" id="ga-summary-search-input"
-            placeholder="Search graph ID or gene…" autocomplete="off"
-            value="${escapeHtml(_summarySearch)}" aria-label="Search graphs by ID or gene" />
+            placeholder="Search graph ID, topology or gene…" autocomplete="off"
+            value="${escapeHtml(_summarySearch)}" aria-label="Search graphs by ID, topology or gene" />
         </div>`;
 
     const truncNote = truncated ?
@@ -1193,6 +1308,7 @@ function renderSummaryTable(container, perGraph, agg) {
             <td class="text-end"><strong>${agg.svTypeCounts.size}</strong></td>
             <td class="text-end"><strong>${agg.weights.reduce((a, b) => a + b, 0)}</strong></td>
             <td class="text-end" title="Longest path across all graphs"><strong>${totalMaxPath}</strong></td>
+            <td></td>
             <td></td>
           </tr>
         </tfoot>
@@ -1319,6 +1435,7 @@ export function exportSummaryCsv() {
         "total_jsr",
         "path_count",
         "max_path_nodes",
+        "topology",
         "chromosomes",
         "genes",
     ];
@@ -1336,6 +1453,7 @@ export function exportSummaryCsv() {
                 csvCell(g.totalJsr || 0),
                 csvCell(g.pathCount || 0),
                 csvCell(g.maxPathNodes || 0),
+                csvCell(g.topology),
                 csvCell((g.chromosomes || []).join("|")),
                 csvCell(graphGenesString(g)),
             ].join(",")
@@ -2073,6 +2191,202 @@ function renderPathsPerGraph(container, pathCounts) {
         baseColor: "#17becf",
         emptyMsg: "No path data to plot.",
     });
+}
+
+/**
+ * Number of graphs per TSG topology class, with a schematic of each class
+ * under its bar. Clicking a bar filters the summary table to that class.
+ * @param {HTMLElement} container
+ * @param {Array<object>} perGraph
+ */
+function renderTopologyClasses(container, perGraph) {
+    const d3 = window.d3;
+    container.innerHTML = "";
+
+    if (!perGraph || !perGraph.length) {
+        container.innerHTML = '<div class="ga-empty">No graphs to classify.</div>';
+        return;
+    }
+
+    const counts = new Map();
+    for (const g of perGraph) {
+        counts.set(g.topology, (counts.get(g.topology) || 0) + 1);
+    }
+    // Always show the six manuscript classes; "Unclassified" only when present.
+    const data = TOPOLOGY_CLASSES
+        .filter((c) => c.key !== "Unclassified" || counts.has(c.key))
+        .map((c) => ({ ...c, count: counts.get(c.key) || 0 }));
+    const total = perGraph.length;
+    const selected = _summarySearch.trim().toLowerCase();
+
+    const { W, H } = measureChartBox(container, 900, 330);
+    const margin = { top: 24, right: 18, bottom: 96, left: 56 };
+    const innerW = W - margin.left - margin.right;
+    const innerH = H - margin.top - margin.bottom;
+
+    const svg = d3
+        .select(container)
+        .append("svg")
+        .attr("width", W)
+        .attr("height", H)
+        .attr("viewBox", `0 0 ${W} ${H}`)
+        .style("display", "block");
+
+    const defs = svg.append("defs");
+    const uid = `gatp-${Math.random().toString(36).slice(2, 8)}`;
+    const g = svg
+        .append("g")
+        .attr("transform", `translate(${margin.left},${margin.top})`);
+
+    const x = d3
+        .scaleBand()
+        .domain(data.map((d) => d.key))
+        .range([0, innerW])
+        .padding(0.3);
+    const y = d3
+        .scaleLinear()
+        .domain([0, d3.max(data, (d) => d.count) || 1])
+        .nice()
+        .range([innerH, 0]);
+
+    g.append("g")
+        .call(d3.axisLeft(y).ticks(5).tickSize(-innerW).tickFormat(""))
+        .call((sel) => sel.select(".domain").remove())
+        .call((sel) => sel.selectAll("line").attr("stroke", "rgba(0,0,0,0.06)"));
+
+    const fills = new Map();
+    for (const d of data) {
+        if (!fills.has(d.color)) {
+            fills.set(d.color, makeBarGradient(defs, `${uid}-${fills.size}`, d.color));
+        }
+    }
+
+    g.selectAll(".ga-topo-bar")
+        .data(data)
+        .join("rect")
+        .attr("class", "ga-bar ga-topo-bar")
+        .attr("x", (d) => x(d.key))
+        .attr("y", (d) => y(d.count))
+        .attr("width", x.bandwidth())
+        .attr("height", (d) => innerH - y(d.count))
+        .attr("rx", 3)
+        .attr("fill", (d) => fills.get(d.color))
+        .attr("stroke", (d) => d3.color(d.color).darker(d.key.toLowerCase() === selected ? 1.5 : 0.5).formatHex())
+        .attr("stroke-width", (d) => (d.key.toLowerCase() === selected ? 2.5 : 0.75))
+        .on("click", (_, d) => {
+            // Toggle the summary-table search to this class.
+            _summarySearch = d.key.toLowerCase() === selected ? "" : d.key;
+            if (_lastSummaryContainer && _lastSummaryPerGraph && _lastSummaryAgg) {
+                renderSummaryTable(
+                    _lastSummaryContainer,
+                    _lastSummaryPerGraph,
+                    _lastSummaryAgg
+                );
+            }
+            renderTopologyClasses(container, perGraph);
+        })
+        .append("title")
+        .text((d) => `${d.key}: ${d.count.toLocaleString()} graphs \u2014 ${d.desc}`);
+
+    g.selectAll(".ga-bar-label")
+        .data(data)
+        .join("text")
+        .attr("class", "ga-bar-label")
+        .attr("x", (d) => x(d.key) + x.bandwidth() / 2)
+        .attr("y", (d) => y(d.count) - 5)
+        .attr("text-anchor", "middle")
+        .style("font-size", "10px")
+        .style("font-weight", "600")
+        .style("fill", "var(--bs-body-color, #333)")
+        .text((d) => `${d.count.toLocaleString()} (${((d.count / total) * 100).toFixed(1)}%)`);
+
+    g.append("g")
+        .attr("transform", `translate(0,${innerH})`)
+        .call(d3.axisBottom(x).tickSize(0).tickFormat(""));
+    g.append("g").call(d3.axisLeft(y).ticks(5)).style("font-size", "10px");
+
+    // Schematic of each class (left-to-right = 5' to 3') plus its name.
+    const gw = Math.min(x.bandwidth() * 0.7, 54);
+    const gh = 24;
+    const glyphs = g
+        .selectAll(".ga-topo-glyph")
+        .data(data)
+        .join("g")
+        .attr("class", "ga-topo-glyph")
+        .attr("transform", (d) =>
+            `translate(${x(d.key) + (x.bandwidth() - gw) / 2},${innerH + 12})`);
+    glyphs.each(function(d) {
+        const sel = d3.select(this);
+        for (const [a, b] of d.glyph.e) {
+            sel.append("line")
+                .attr("x1", d.glyph.n[a][0] * gw)
+                .attr("y1", d.glyph.n[a][1] * gh)
+                .attr("x2", d.glyph.n[b][0] * gw)
+                .attr("y2", d.glyph.n[b][1] * gh)
+                .attr("stroke", d.color)
+                .attr("stroke-width", 1.4);
+        }
+        for (const [nx, ny] of d.glyph.n) {
+            sel.append("circle")
+                .attr("cx", nx * gw)
+                .attr("cy", ny * gh)
+                .attr("r", 3)
+                .attr("fill", "#fff")
+                .attr("stroke", d.color)
+                .attr("stroke-width", 1.5);
+        }
+    });
+    g.selectAll(".ga-topo-name")
+        .data(data)
+        .join("text")
+        .attr("class", "ga-topo-name")
+        .attr("x", (d) => x(d.key) + x.bandwidth() / 2)
+        .attr("y", innerH + gh + 30)
+        .attr("text-anchor", "middle")
+        .style("font-size", "11px")
+        .style("font-weight", "600")
+        .style("fill", "var(--bs-body-color, #333)")
+        .text((d) => d.key);
+
+    // Bracket + label for each run of classes sharing a group.
+    const groups = [];
+    for (const d of data) {
+        const last = groups[groups.length - 1];
+        if (last && last.group === d.group) last.to = d.key;
+        else groups.push({ group: d.group, from: d.key, to: d.key, color: d.color });
+    }
+    const brackets = groups.filter((gr) => gr.from !== gr.to);
+    const by = innerH + gh + 40;
+    g.selectAll(".ga-topo-bracket")
+        .data(brackets)
+        .join("line")
+        .attr("class", "ga-topo-bracket")
+        .attr("x1", (d) => x(d.from))
+        .attr("x2", (d) => x(d.to) + x.bandwidth())
+        .attr("y1", by)
+        .attr("y2", by)
+        .attr("stroke", (d) => d.color)
+        .attr("stroke-width", 2);
+    g.selectAll(".ga-topo-group")
+        .data(brackets)
+        .join("text")
+        .attr("class", "ga-topo-group")
+        .attr("x", (d) => (x(d.from) + x(d.to) + x.bandwidth()) / 2)
+        .attr("y", by + 15)
+        .attr("text-anchor", "middle")
+        .style("font-size", "11px")
+        .style("fill", (d) => d.color)
+        .text((d) => `${d.group} TSGs`);
+
+    svg.append("text")
+        .attr("transform", "rotate(-90)")
+        .attr("x", -(margin.top + innerH / 2))
+        .attr("y", 15)
+        .attr("text-anchor", "middle")
+        .style("font-size", "11.5px")
+        .style("font-weight", "600")
+        .style("fill", "var(--bs-body-color, #333)")
+        .text("Graphs");
 }
 
 // --------------------------------------------------------------------------
@@ -2845,6 +3159,7 @@ export async function renderGlobalAnalysis(opts = {}) {
     const svBoxEl = document.getElementById("ga-weight-by-svtype");
     const pathLenEl = document.getElementById("ga-path-len-dist");
     const pathsPerGraphEl = document.getElementById("ga-paths-per-graph");
+    const topologyEl = document.getElementById("ga-topology-chart");
     const kpiEl = document.getElementById("ga-kpi-strip");
 
     if (!summaryEl || !svTypeEl || !circleEl) {
@@ -2878,6 +3193,7 @@ export async function renderGlobalAnalysis(opts = {}) {
         if (svBoxEl) svBoxEl.innerHTML = "";
         if (pathLenEl) pathLenEl.innerHTML = "";
         if (pathsPerGraphEl) pathsPerGraphEl.innerHTML = "";
+        if (topologyEl) topologyEl.innerHTML = "";
         if (kpiEl) kpiEl.innerHTML = "";
         return;
     }
@@ -2938,6 +3254,7 @@ export async function renderGlobalAnalysis(opts = {}) {
     if (sizeDistEl) renderSizeDistribution(sizeDistEl, agg.perGraph);
     if (pathLenEl) renderPathLengthDistribution(pathLenEl, agg.allPathLengths);
     if (pathsPerGraphEl) renderPathsPerGraph(pathsPerGraphEl, agg.pathCounts);
+    if (topologyEl) renderTopologyClasses(topologyEl, agg.perGraph);
 
     // Retain the data the resize-sensitive charts need so a ResizeObserver can
     // re-render them at the correct size once the pane's layout settles (the
@@ -2948,6 +3265,7 @@ export async function renderGlobalAnalysis(opts = {}) {
         svtype: { el: svTypeEl, data: agg.svTypeCounts },
         pathLen: { el: pathLenEl, data: agg.allPathLengths },
         pathsPerGraph: { el: pathsPerGraphEl, data: agg.pathCounts },
+        topology: { el: topologyEl, data: agg.perGraph },
     };
     setupChartResizeObserver();
     // Re-measure once after the current frame in case the pane just became

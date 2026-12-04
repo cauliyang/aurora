@@ -105,14 +105,20 @@
 .navbar-brand {
     font-size: 1.25rem;
     font-weight: 700;
-    background: var(--aurora-gradient-primary);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
     display: flex;
     align-items: center;
     gap: var(--space-sm);
     transition: all var(--transition-base);
+}
+
+/* Gradient text goes on the label only: clipping it on the whole brand also
+   paints the icon glyph, which then shows twice next to the icon's own
+   gradient once the icon is scaled by its pulse animation. */
+.navbar-brand span {
+    background: var(--aurora-gradient-primary);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
 }
 
 .navbar-brand:hover {

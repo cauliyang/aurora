@@ -515,21 +515,25 @@ function parseGraphIds(content) {
  * "G <graphId>" block. For each graph we collect:
  *   - maxPathLen: the largest node-count across its paths (or null if none)
  *   - pathLengths: the node-count of every path (empty array if none)
+ *   - pathEnds: [startNodeId, endNodeId] of every path
  *   - pathCount: number of "P" lines for the graph
  *
- * Arrays are parallel to the WASM's parsed graph order (same file order).
- * Graphs with no "P" lines get maxPathLen=null so Global Analysis can fall back
- * to a computed enumeration.
+ * Arrays are in FILE order, which is not the order the WASM returns graphs in;
+ * `nodeBlock` maps each node id ("N" line) to its block index so callers can
+ * re-align them (see alignBlocksToGraphs). Graphs with no "P" lines get
+ * maxPathLen=null so Global Analysis can fall back to a computed enumeration.
  *
  * @param {string} content - Raw TSG/GTA file text
- * @returns {{maxPathLen:(number|null)[], pathLengths:number[][], pathCount:number[]}}
+ * @returns {{maxPathLen:(number|null)[], pathLengths:number[][], pathEnds:string[][][], pathCount:number[], nodeBlock:Map<string,number>}}
  */
 function parsePathStats(content) {
     const maxPathLen = [];
     const pathLengths = [];
+    const pathEnds = [];
     const pathCount = [];
+    const nodeBlock = new Map();
     if (typeof content !== "string") {
-        return { maxPathLen, pathLengths, pathCount };
+        return { maxPathLen, pathLengths, pathEnds, pathCount, nodeBlock };
     }
     const lines = content.split(/\r?\n/);
     let gi = -1; // current graph index (incremented on each G-line)
@@ -539,23 +543,70 @@ function parsePathStats(content) {
             gi += 1;
             maxPathLen[gi] = null;
             pathLengths[gi] = [];
+            pathEnds[gi] = [];
             pathCount[gi] = 0;
+            continue;
+        }
+        if (gi >= 0 && /^N\s/.test(line)) {
+            const id = line.split(/\s+/)[1];
+            // A node id shared by several blocks cannot identify one.
+            if (id) nodeBlock.set(id, nodeBlock.has(id) ? -1 : gi);
             continue;
         }
         if (gi >= 0 && /^P\s/.test(line)) {
             const parts = line.split(/\s+/);
             // parts[0] = "P", parts[1] = path id, parts[2..] = elements
             let nodeCount = 0;
+            let first = null;
+            let last = null;
             for (let k = 2; k < parts.length; k++) {
                 // Node elements are prefixed "TSN"; ignore orientation suffix.
-                if (parts[k] && parts[k].startsWith("TSN")) nodeCount += 1;
+                if (parts[k] && parts[k].startsWith("TSN")) {
+                    nodeCount += 1;
+                    last = parts[k].replace(/[+-]$/, "");
+                    if (first === null) first = last;
+                }
             }
             pathLengths[gi].push(nodeCount);
+            pathEnds[gi].push([first, last]);
             pathCount[gi] += 1;
             if (nodeCount > (maxPathLen[gi] || 0)) maxPathLen[gi] = nodeCount;
         }
     }
-    return { maxPathLen, pathLengths, pathCount };
+    return { maxPathLen, pathLengths, pathEnds, pathCount, nodeBlock };
+}
+
+/**
+ * Map each WASM-parsed graph to its "G" block in the raw file. The WASM does
+ * not preserve file order, so per-block data (graph ids, path stats) must be
+ * re-ordered through this before being used parallel to STATE.graph_jsons.
+ * @param {string[]} graphJsons - STATE.graph_jsons
+ * @param {Map<string,number>} nodeBlock - node id -> block index
+ * @param {number} blockCount - number of "G" blocks in the file
+ * @returns {number[]|null} block index per graph, or null when any graph
+ *   cannot be matched to a distinct block
+ */
+function alignBlocksToGraphs(graphJsons, nodeBlock, blockCount) {
+    if (blockCount !== graphJsons.length) return null;
+    const order = [];
+    const used = new Set();
+    const idRe = /"id"\s*:\s*"([^"]+)"/g;
+    for (const json of graphJsons) {
+        let block = -1;
+        idRe.lastIndex = 0;
+        let m;
+        while ((m = idRe.exec(json)) !== null) {
+            const b = nodeBlock.get(m[1]);
+            if (b !== undefined && b >= 0) {
+                block = b;
+                break;
+            }
+        }
+        if (block < 0 || used.has(block)) return null;
+        used.add(block);
+        order.push(block);
+    }
+    return order;
 }
 
 function handleFileUpload(event) {
@@ -594,6 +645,7 @@ function handleFileUpload(event) {
                 STATE.graph_ids = [];
                 STATE.graph_max_path_len = []; // computed lazily from possible_paths / DFS
                 STATE.graph_path_lengths = []; // computed lazily via enumeration
+                STATE.graph_path_ends = [];
                 STATE.graph_path_count = [];
                 STATE.currentGraphIndex = 0;
 
@@ -609,24 +661,25 @@ function handleFileUpload(event) {
                 // wait for the result from promise
                 STATE.graph_jsons = await window.parse_tsgFile(content);
 
-                // Recover graph IDs from the raw "G" lines (WASM drops them).
-                // Only keep them if the count matches the parsed graph count, so
-                // the selector labels stay aligned with the actual graphs.
+                // Recover graph IDs ("G" lines) and per-graph path statistics
+                // ("P" lines) from the raw text; the WASM drops both. It also
+                // returns graphs in a different order than the file, so match
+                // each parsed graph to its block by node id. When that fails
+                // leave them empty: labels fall back to "Graph N" and Global
+                // Analysis computes path stats via enumeration.
                 const parsedIds = parseGraphIds(content);
-                STATE.graph_ids =
-                    parsedIds.length === STATE.graph_jsons.length ? parsedIds : [];
-
-                // Recover per-graph path statistics from raw "P" lines (also
-                // dropped by the WASM): max path length, every path length, and
-                // the path count. Keep only when aligned with the parsed graph
-                // count; otherwise leave empty so Global Analysis computes them
-                // via enumeration.
                 const pathStats = parsePathStats(content);
-                const aligned =
-                    pathStats.maxPathLen.length === STATE.graph_jsons.length;
-                STATE.graph_max_path_len = aligned ? pathStats.maxPathLen : [];
-                STATE.graph_path_lengths = aligned ? pathStats.pathLengths : [];
-                STATE.graph_path_count = aligned ? pathStats.pathCount : [];
+                const order = alignBlocksToGraphs(
+                    STATE.graph_jsons,
+                    pathStats.nodeBlock,
+                    parsedIds.length
+                );
+                const perGraph = (arr) => (order ? order.map((b) => arr[b]) : []);
+                STATE.graph_ids = perGraph(parsedIds);
+                STATE.graph_max_path_len = perGraph(pathStats.maxPathLen);
+                STATE.graph_path_lengths = perGraph(pathStats.pathLengths);
+                STATE.graph_path_ends = perGraph(pathStats.pathEnds);
+                STATE.graph_path_count = perGraph(pathStats.pathCount);
 
                 // Show graph selector if multiple graphs are available
                 const graphCount = STATE.graph_jsons.length;
